@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="LinkedInk" />
+  <meta name="theme-color" content="#07070d" />
+  <title>LinkedInk</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #07070d; color: #e8e8f0; font-family: 'Palatino Linotype','Book Antiqua',Palatino,Georgia,serif; }
+    select option { background: #0a0a14; color: #e8e8f0; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    const DAYS  = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+    const TIMES = ["07:00","08:00","09:00","10:00","11:00","12:00","13:00","17:00","18:00","19:00","20:00"];
+
+    const BEST_SLOTS = {
+      Monday:    { time:"08:00", reason:"Week kick-off energy, high engagement" },
+      Tuesday:   { time:"09:00", reason:"Peak LinkedIn activity day" },
+      Wednesday: { time:"09:00", reason:"Mid-week sweet spot" },
+      Thursday:  { time:"09:00", reason:"Strong engagement before end-of-week" },
+      Friday:    { time:"08:00", reason:"Good reach before weekend wind-down" },
+      Saturday:  { time:"10:00", reason:"Quieter but dedicated scrollers" },
+      Sunday:    { time:"18:00", reason:"People prep for the week ahead" },
+    };
+
+    const DEFAULT_SETTINGS = { postsPerWeek:2, scheduleDays:["Tuesday","Thursday"], postTime:"09:00", reminderDaysBefore:1 };
+    const DEFAULT_STATE    = { settings:DEFAULT_SETTINGS, posts:[], streak:0, longestStreak:0, setupDone:false };
+    const STORAGE_KEY      = "linkedink_v2";
+
+    function suggestDays(n) {
+      return ["Tuesday","Thursday","Wednesday","Monday","Friday","Saturday","Sunday"].slice(0,n);
+    }
+    function fmt(d)      { return new Date(d).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}); }
+    function fmtShort(d) { return new Date(d).toLocaleDateString("en-GB",{day:"numeric",month:"short"}); }
+    function daysBetween(a,b) { return Math.round((new Date(b)-new Date(a))/86400000); }
+    function today()     { return new Date().toISOString().split("T")[0]; }
+
+    function generateSchedule(scheduleDays, time, fromDate, count=16) {
+      const results=[]; let cursor=new Date(fromDate); cursor.setHours(0,0,0,0); let safety=0;
+      while(results.length<count && safety<400){
+        safety++;
+        const name=cursor.toLocaleDateString("en-GB",{weekday:"long"});
+        if(scheduleDays.includes(name)) results.push({date:cursor.toISOString().split("T")[0],time,day:name});
+        cursor.setDate(cursor.getDate()+1);
+      }
+      return results;
+    }
+    function loadState() { try{ return JSON.parse(localStorage.getItem(STORAGE_KEY))||null; }catch{ return null; } }
+    function saveState(s){ try{ localStorage.setItem(STORAGE_KEY,JSON.stringify(s)); }catch{} }
+
+    // ── Styles ────────────────────────────────────────────────────────────────
+    const S = {
+      root:{ minHeight:"100vh", background:"#07070d", color:"#e8e8f0", fontFamily:"'Palatino Linotype','Book Antiqua',Palatino,Georgia,serif" },
+      toast:{ position:"fixed", bottom:24, left:"50%", transform:"translateX(-50%)", background:"#0a1f10", border:"1px solid #1a4a25", color:"#4ade80", padding:"11px 24px", borderRadius:30, fontSize:13, zIndex:1000, whiteSpace:"nowrap", boxShadow:"0 4px 24px rgba(0,0,0,0.6)" },
+      nudge:{ display:"flex", alignItems:"center", justifyContent:"space-between", padding:"12px 20px", borderBottom:"1px solid" },
+      nudgeClose:{ background:"none", border:"none", color:"#555", cursor:"pointer", fontSize:16, padding:"0 0 0 16px", fontFamily:"inherit" },
+      header:{ display:"flex", alignItems:"center", justifyContent:"space-between", padding:"18px 22px 14px", borderBottom:"1px solid #111120", background:"#040408" },
+      logo:{ fontSize:20, fontWeight:700, color:"#7aaad8", letterSpacing:"-0.5px" },
+      logoSub:{ fontSize:9, color:"#252535", letterSpacing:"2px", textTransform:"uppercase" },
+      headerStats:{ display:"flex", gap:22, alignItems:"center" },
+      nav:{ display:"flex", borderBottom:"1px solid #111120", background:"#040408", padding:"0 22px" },
+      navBtn:{ background:"none", border:"none", color:"#333", padding:"13px 14px", fontSize:13, fontFamily:"inherit", cursor:"pointer", borderBottom:"2px solid transparent" },
+      navActive:{ color:"#7aaad8", borderBottomColor:"#4a7abf" },
+      body:{ padding:"22px 22px 80px", maxWidth:600, margin:"0 auto" },
+      sinceCard:{ background:"#0a0a14", border:"1px solid #141428", borderRadius:16, padding:"28px 20px", textAlign:"center", marginBottom:28 },
+      sinceNum:{ fontSize:56, fontWeight:700, lineHeight:1 },
+      sinceLabel:{ fontSize:14, color:"#444", marginTop:6 },
+      sectionHead:{ fontSize:10, letterSpacing:"2px", textTransform:"uppercase", color:"#333", marginBottom:12 },
+      postCard:{ border:"1px solid", borderRadius:12, padding:"14px 16px", marginBottom:9 },
+      logCard:{ display:"flex", alignItems:"center", gap:14, background:"#0a0a14", border:"1px solid #141428", borderRadius:10, padding:"14px 16px", marginBottom:8 },
+      logDot:{ width:7, height:7, borderRadius:"50%", background:"#4ade80", flexShrink:0 },
+      overlay:{ position:"fixed", inset:0, background:"rgba(0,0,0,0.75)", display:"flex", alignItems:"center", justifyContent:"center", zIndex:500, padding:24 },
+      modal:{ background:"#0e0e1c", border:"1px solid #1e1e38", borderRadius:16, padding:28, width:"100%", maxWidth:360 },
+      input:{ width:"100%", background:"#070710", border:"1px solid #1e1e38", borderRadius:8, color:"#e8e8f0", padding:"12px 14px", fontFamily:"inherit", fontSize:14, outline:"none", boxSizing:"border-box" },
+      select:{ background:"#0a0a14", border:"1px solid #1e1e38", borderRadius:8, color:"#e8e8f0", padding:"10px 14px", fontFamily:"inherit", fontSize:14, outline:"none" },
+      pill:{ background:"#0a0a14", border:"1px solid #1a1a28", color:"#555", padding:"8px 14px", borderRadius:8, cursor:"pointer", fontFamily:"inherit", fontSize:13 },
+      pillActive:{ background:"#101a2a", borderColor:"#2a5a8a", color:"#7aaad8" },
+      bigPill:{ background:"#0a0a14", border:"1px solid #1a1a28", color:"#555", padding:"16px 10px", borderRadius:12, cursor:"pointer", fontFamily:"inherit", flex:1, textAlign:"center" },
+      bigPillActive:{ background:"#101a2a", borderColor:"#2a5a8a", color:"#7aaad8" },
+      btnGreen:{ background:"#091a0f", border:"1px solid #1a4a25", color:"#4ade80", padding:"12px 22px", borderRadius:8, cursor:"pointer", fontFamily:"inherit", fontSize:13, fontWeight:600 },
+      btnGhost:{ background:"none", border:"1px solid #1a1a28", color:"#444", padding:"12px 18px", borderRadius:8, cursor:"pointer", fontFamily:"inherit", fontSize:13 },
+      btnSmallGreen:{ background:"#091a0f", border:"1px solid #1a4a25", color:"#4ade80", padding:"6px 14px", borderRadius:6, cursor:"pointer", fontFamily:"inherit", fontSize:12 },
+      btnSmallGhost:{ background:"none", border:"1px solid #1a1a28", color:"#444", padding:"6px 12px", borderRadius:6, cursor:"pointer", fontFamily:"inherit", fontSize:12 },
+    };
+
+    // ── Small helpers ─────────────────────────────────────────────────────────
+    function Stat({label,value,accent}) {
+      return (
+        <div style={{textAlign:"center"}}>
+          <div style={{fontSize:18,fontWeight:700,color:accent?"#4ade80":"#e0e0f0"}}>{value}</div>
+          <div style={{fontSize:9,color:"#333",letterSpacing:"1.5px",marginTop:1}}>{label}</div>
+        </div>
+      );
+    }
+    function Empty({msg}) {
+      return <div style={{fontSize:13,color:"#333",padding:"24px 0",fontStyle:"italic"}}>{msg}</div>;
+    }
+    function Field({label,hint,children}) {
+      return (
+        <div style={{marginBottom:26}}>
+          <div style={{fontSize:10,color:"#444",letterSpacing:"1.5px",marginBottom:hint?3:10,textTransform:"uppercase"}}>{label}</div>
+          {hint && <div style={{fontSize:12,color:"#333",marginBottom:10}}>{hint}</div>}
+          {children}
+        </div>
+      );
+    }
+
+    // ── PostCard ──────────────────────────────────────────────────────────────
+    function PostCard({post,next,overdue,onLog,onSkip}) {
+      const isToday  = post.date===today();
+      const daysAway = daysBetween(today(),post.date);
+      const label    = overdue?"MISSED":isToday?"TODAY":daysAway===1?"TOMORROW":post.day?.slice(0,3).toUpperCase();
+      const labelColor = overdue?"#f4a261":isToday?"#4ade80":next?"#a8c8f8":"#555";
+      return (
+        <div style={{...S.postCard, borderColor:overdue?"#3a1500":next?"#1a2a3a":"#161622", background:overdue?"#130900":next?"#0a0f1a":"#0b0b15"}}>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12}}>
+            <div style={{flex:1}}>
+              <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                <span style={{fontSize:12,fontWeight:700,color:labelColor,letterSpacing:"1px"}}>{label}</span>
+                <span style={{fontSize:12,color:"#333"}}>·</span>
+                <span style={{fontSize:12,color:"#444"}}>{fmtShort(post.date)}</span>
+                <span style={{fontSize:12,color:"#333"}}>·</span>
+                <span style={{fontSize:12,color:"#444"}}>{post.time}</span>
+              </div>
+              {(next||overdue) && BEST_SLOTS[post.day] && (
+                <div style={{fontSize:11,color:"#3a4a6a",marginTop:4}}>{BEST_SLOTS[post.day].reason}</div>
+              )}
+            </div>
+            <div style={{display:"flex",gap:8,flexShrink:0}}>
+              <button onClick={onLog}  style={S.btnSmallGreen}>✓ Posted</button>
+              <button onClick={onSkip} style={S.btnSmallGhost}>Skip</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Settings Panel ────────────────────────────────────────────────────────
+    function SettingsPanel({settings,onSave}) {
+      const [s,setS] = useState({...settings});
+      function toggleDay(day) {
+        setS(prev=>({...prev,scheduleDays:prev.scheduleDays.includes(day)
+          ?prev.scheduleDays.filter(d=>d!==day)
+          :[...prev.scheduleDays,day]}));
+      }
+      const canSave = s.scheduleDays.length>=s.postsPerWeek;
+      return (
+        <div>
+          <div style={S.sectionHead}>Settings</div>
+
+          <Field label="Posts per week">
+            <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              {[1,2,3,4,5].map(n=>(
+                <button key={n} onClick={()=>setS(prev=>({...prev,postsPerWeek:n,scheduleDays:suggestDays(n)}))}
+                  style={{...S.pill,...(s.postsPerWeek===n?S.pillActive:{})}}>{n}× / week</button>
+              ))}
+            </div>
+          </Field>
+
+          <Field label="Posting days" hint="Tap to toggle. ★ = recommended based on LinkedIn engagement data.">
+            <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:8}}>
+              {DAYS.map(d=>{
+                const isSug=suggestDays(s.postsPerWeek).includes(d);
+                const isSel=s.scheduleDays.includes(d);
+                return (
+                  <button key={d} onClick={()=>toggleDay(d)} style={{
+                    ...S.pill,...(isSel?S.pillActive:{}),
+                    outline:isSug&&!isSel?"1px dashed #2a3a5a":"none"
+                  }}>
+                    {d.slice(0,3)}{isSug&&<span style={{fontSize:9,marginLeft:4,color:isSel?"#6a8abf":"#3a4a6a"}}>★</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+
+          <Field label="Target posting time">
+            <select value={s.postTime} onChange={e=>setS(prev=>({...prev,postTime:e.target.value}))} style={S.select}>
+              {TIMES.map(t=><option key={t} value={t}>{t}</option>)}
+            </select>
+            {s.scheduleDays[0] && BEST_SLOTS[s.scheduleDays[0]] && (
+              <div style={{fontSize:12,color:"#3a5a7a",marginTop:8}}>
+                💡 Best time for {s.scheduleDays[0]}: {BEST_SLOTS[s.scheduleDays[0]].time} — {BEST_SLOTS[s.scheduleDays[0]].reason}
+              </div>
+            )}
+          </Field>
+
+          <Field label="Remind me this many days before">
+            <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              {[0,1,2,3].map(n=>(
+                <button key={n} onClick={()=>setS(prev=>({...prev,reminderDaysBefore:n}))}
+                  style={{...S.pill,...(s.reminderDaysBefore===n?S.pillActive:{})}}>
+                  {n===0?"Same day":`${n}d before`}
+                </button>
+              ))}
+            </div>
+          </Field>
+
+          {!canSave && (
+            <div style={{fontSize:12,color:"#f4a261",marginBottom:16}}>
+              Select at least {s.postsPerWeek} day{s.postsPerWeek>1?"s":""} to match your {s.postsPerWeek}× / week goal.
+            </div>
+          )}
+          <button onClick={()=>onSave(s)} disabled={!canSave}
+            style={{...S.btnGreen,opacity:canSave?1:0.35,width:"100%",padding:"14px",fontSize:14}}>
+            Save &amp; Rebuild Schedule
+          </button>
+          <div style={{fontSize:11,color:"#333",marginTop:10,textAlign:"center"}}>
+            Your post history is kept. Future dates are regenerated.
+          </div>
+        </div>
+      );
+    }
+
+    // ── Setup Wizard ──────────────────────────────────────────────────────────
+    function Setup({onDone}) {
+      const [step,setStep] = useState(0);
+      const [s,setS]       = useState({...DEFAULT_SETTINGS});
+
+      function toggleDay(day) {
+        setS(prev=>({...prev,scheduleDays:prev.scheduleDays.includes(day)
+          ?prev.scheduleDays.filter(d=>d!==day)
+          :[...prev.scheduleDays,day]}));
+      }
+
+      return (
+        <div style={{...S.root,display:"flex",alignItems:"center",justifyContent:"center",minHeight:"100vh"}}>
+          <div style={{maxWidth:400,width:"100%",padding:32}}>
+            <div style={{...S.logo,marginBottom:4}}>LinkedInk</div>
+            <div style={{fontSize:13,color:"#333",marginBottom:40}}>Your LinkedIn posting companion.</div>
+
+            <div style={{display:"flex",gap:6,marginBottom:36}}>
+              {[0,1,2].map(i=>(
+                <div key={i} style={{height:3,flex:1,borderRadius:2,background:i<=step?"#4a7abf":"#1a1a2a",transition:"background 0.3s"}} />
+              ))}
+            </div>
+
+            {step===0 && (
+              <div>
+                <div style={{fontSize:20,color:"#e0e0f0",marginBottom:8,fontWeight:600}}>How often do you want to post?</div>
+                <div style={{fontSize:13,color:"#444",marginBottom:28}}>Once a week is a great, sustainable start.</div>
+                <div style={{display:"flex",gap:10,marginBottom:36}}>
+                  {[1,2,3,4,5].map(n=>(
+                    <button key={n} onClick={()=>setS(prev=>({...prev,postsPerWeek:n,scheduleDays:suggestDays(n)}))}
+                      style={{...S.bigPill,...(s.postsPerWeek===n?S.bigPillActive:{})}}>
+                      <div style={{fontSize:24,fontWeight:700}}>{n}</div>
+                      <div style={{fontSize:11,color:"#555",marginTop:2}}>/week</div>
+                    </button>
+                  ))}
+                </div>
+                <button onClick={()=>setStep(1)} style={{...S.btnGreen,width:"100%",padding:14,fontSize:14}}>Next →</button>
+              </div>
+            )}
+
+            {step===1 && (
+              <div>
+                <div style={{fontSize:20,color:"#e0e0f0",marginBottom:8,fontWeight:600}}>Which days will you post?</div>
+                <div style={{fontSize:13,color:"#444",marginBottom:4}}>We suggest: {suggestDays(s.postsPerWeek).join(", ")}</div>
+                <div style={{fontSize:12,color:"#333",marginBottom:20}}>Tuesday &amp; Thursday get the highest LinkedIn engagement.</div>
+                <div style={{display:"flex",flexWrap:"wrap",gap:10,marginBottom:28}}>
+                  {DAYS.map(d=>{
+                    const isSug=suggestDays(s.postsPerWeek).includes(d);
+                    const isSel=s.scheduleDays.includes(d);
+                    return (
+                      <button key={d} onClick={()=>toggleDay(d)} style={{
+                        ...S.pill,padding:"11px 16px",fontSize:14,...(isSel?S.pillActive:{}),
+                        outline:isSug&&!isSel?"1px dashed #2a3a5a":"none"
+                      }}>
+                        {d.slice(0,3)}{isSug&&<span style={{fontSize:9,marginLeft:3,color:isSel?"#6a8abf":"#3a4a6a"}}>★</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div style={{display:"flex",gap:10}}>
+                  <button onClick={()=>setStep(0)} style={{...S.btnGhost,flex:1}}>← Back</button>
+                  <button onClick={()=>setStep(2)} disabled={s.scheduleDays.length===0}
+                    style={{...S.btnGreen,flex:2,opacity:s.scheduleDays.length?1:0.4}}>Next →</button>
+                </div>
+              </div>
+            )}
+
+            {step===2 && (
+              <div>
+                <div style={{fontSize:20,color:"#e0e0f0",marginBottom:8,fontWeight:600}}>What time do you usually post?</div>
+                <div style={{fontSize:13,color:"#444",marginBottom:20}}>We'll show this as your target time in the schedule.</div>
+                <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:24}}>
+                  {TIMES.map(t=>(
+                    <button key={t} onClick={()=>setS(prev=>({...prev,postTime:t}))}
+                      style={{...S.pill,padding:"10px 14px",...(s.postTime===t?S.pillActive:{})}}>{t}</button>
+                  ))}
+                </div>
+                {s.scheduleDays[0] && BEST_SLOTS[s.scheduleDays[0]] && (
+                  <div style={{fontSize:12,color:"#3a5a7a",marginBottom:20}}>
+                    💡 Best time for {s.scheduleDays[0]}: {BEST_SLOTS[s.scheduleDays[0]].time} — {BEST_SLOTS[s.scheduleDays[0]].reason}
+                  </div>
+                )}
+                <div style={{display:"flex",gap:10}}>
+                  <button onClick={()=>setStep(1)} style={{...S.btnGhost,flex:1}}>← Back</button>
+                  <button onClick={()=>onDone(s)} style={{...S.btnGreen,flex:2}}>Let's go →</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ── Main App ──────────────────────────────────────────────────────────────
+    function App() {
+      const [state,setState]   = useState(()=>loadState()||DEFAULT_STATE);
+      const [view,setView]     = useState("home");
+      const [nudge,setNudge]   = useState(null);
+      const [logModal,setLogModal] = useState(null);
+      const [logTitle,setLogTitle] = useState("");
+      const [toast,setToast]   = useState(null);
+
+      const {settings,posts,streak,longestStreak,setupDone} = state;
+
+      useEffect(()=>{ saveState(state); },[state]);
+
+      useEffect(()=>{
+        if(!setupDone) return;
+        const t=today();
+        const last=lastPostedDate();
+        const daysSince=last?daysBetween(last,t):null;
+        const next=upcoming()[0];
+        const daysUntil=next?daysBetween(t,next.date):null;
+        if(daysSince!==null && daysSince>7){
+          setNudge({type:"overdue",msg:`It's been ${daysSince} days since your last post. Time to get back on track! 💪`});
+        } else if(daysUntil!==null && daysUntil<=settings.reminderDaysBefore){
+          setNudge({type:"upcoming",msg:daysUntil===0
+            ?"You have a post scheduled for today — go write it!"
+            :`Your next post is tomorrow (${fmtShort(next.date)}). Start preparing now.`});
+        }
+      },[setupDone]);
+
+      function showToast(msg){ setToast(msg); setTimeout(()=>setToast(null),3000); }
+      function update(patch){ setState(prev=>({...prev,...patch})); }
+
+      function lastPostedDate(){
+        const p=posts.filter(x=>x.status==="posted").sort((a,b)=>b.date.localeCompare(a.date));
+        return p[0]?.date||null;
+      }
+      function upcoming(){ return posts.filter(p=>p.status==="planned"&&p.date>=today()).sort((a,b)=>a.date.localeCompare(b.date)); }
+      function overdue() { return posts.filter(p=>p.status==="planned"&&p.date<today()).sort((a,b)=>a.date.localeCompare(b.date)); }
+      function posted()  { return posts.filter(p=>p.status==="posted").sort((a,b)=>b.date.localeCompare(a.date)); }
+
+      function applySettings(newSettings){
+        const scheduled=generateSchedule(newSettings.scheduleDays,newSettings.postTime,today(),16);
+        const kept=posts.filter(p=>p.status==="posted"||p.status==="skipped");
+        const newPlanned=scheduled.map(s=>({
+          id:`${s.date}-${Math.random().toString(36).slice(2,6)}`,
+          title:"",date:s.date,time:s.time,day:s.day,status:"planned",notes:"",
+        }));
+        update({settings:newSettings,posts:[...kept,...newPlanned],setupDone:true});
+        showToast("Schedule updated ✓");
+        setView("home");
+      }
+
+      function markPosted(id,title){
+        const updated=posts.map(p=>p.id===id?{...p,status:"posted",title:title||p.title||"Untitled post"}:p);
+        const newStreak=calcStreak(updated);
+        update({posts:updated,streak:newStreak,longestStreak:Math.max(longestStreak,newStreak)});
+        setLogModal(null); setLogTitle("");
+        showToast("🎉 Logged! Keep it up.");
+      }
+
+      function markSkipped(id){
+        update({posts:posts.map(p=>p.id===id?{...p,status:"skipped"}:p),streak:0});
+        showToast("Marked as skipped.");
+      }
+
+      function calcStreak(allPosts){
+        const dates=allPosts.filter(p=>p.status==="posted").map(p=>p.date).sort((a,b)=>b.localeCompare(a));
+        if(!dates.length) return 0;
+        let s=1,i=1;
+        while(i<dates.length && daysBetween(dates[i],dates[i-1])<=8){ s++; i++; }
+        return s;
+      }
+
+      const daysSinceLast=lastPostedDate()?daysBetween(lastPostedDate(),today()):null;
+      const nextUp=upcoming()[0];
+      const daysUntilNext=nextUp?daysBetween(today(),nextUp.date):null;
+
+      if(!setupDone) return <Setup onDone={applySettings} />;
+
+      return (
+        <div style={S.root}>
+          {toast && <div style={S.toast}>{toast}</div>}
+
+          {nudge && (
+            <div style={{...S.nudge,background:nudge.type==="overdue"?"#2a1000":"#001a0d",borderColor:nudge.type==="overdue"?"#f4a261":"#4ade80"}}>
+              <span style={{fontSize:13}}>{nudge.msg}</span>
+              <button onClick={()=>setNudge(null)} style={S.nudgeClose}>✕</button>
+            </div>
+          )}
+
+          <div style={S.header}>
+            <div>
+              <div style={S.logo}>LinkedInk</div>
+              <div style={S.logoSub}>post planner</div>
+            </div>
+            <div style={S.headerStats}>
+              <Stat label="STREAK" value={`🔥 ${streak}`} />
+              <Stat label="POSTED" value={posted().length} />
+              <Stat label="NEXT IN" value={daysUntilNext===0?"Today":daysUntilNext===1?"Tomorrow":nextUp?`${daysUntilNext}d`:"—"} accent={daysUntilNext===0||daysUntilNext===1} />
+            </div>
+          </div>
+
+          <nav style={S.nav}>
+            {[["home","Home"],["log","Post Log"],["settings","Settings"]].map(([k,l])=>(
+              <button key={k} onClick={()=>setView(k)} style={{...S.navBtn,...(view===k?S.navActive:{})}}>{l}</button>
+            ))}
+          </nav>
+
+          <div style={S.body}>
+
+            {view==="home" && (
+              <div>
+                <div style={S.sinceCard}>
+                  <div style={{...S.sinceNum,color:daysSinceLast===null?"#555":daysSinceLast===0?"#4ade80":daysSinceLast>7?"#f4a261":"#a8c8f8"}}>
+                    {daysSinceLast===null?"—":daysSinceLast===0?"✓":daysSinceLast}
+                  </div>
+                  <div style={S.sinceLabel}>
+                    {daysSinceLast===null?"No posts yet — you're all set up!":
+                     daysSinceLast===0?"Posted today, great work!":
+                     daysSinceLast===1?"1 day since last post":
+                     daysSinceLast>7?`${daysSinceLast} days — you're overdue!`:
+                     `days since last post`}
+                  </div>
+                  {lastPostedDate()&&<div style={{fontSize:12,color:"#333",marginTop:6}}>Last posted: {fmt(lastPostedDate())}</div>}
+                </div>
+
+                {overdue().length>0 && (
+                  <section style={{marginBottom:28}}>
+                    <div style={{...S.sectionHead,color:"#f4a261"}}>⚠ Missed — log or skip</div>
+                    {overdue().map(p=><PostCard key={p.id} post={p} overdue onLog={()=>{setLogModal(p.id);setLogTitle("");}} onSkip={()=>markSkipped(p.id)} />)}
+                  </section>
+                )}
+
+                <section>
+                  <div style={S.sectionHead}>Upcoming schedule</div>
+                  {upcoming().length===0
+                    ?<Empty msg="No upcoming posts. Go to Settings to set your schedule." />
+                    :upcoming().slice(0,6).map((p,i)=>(
+                        <PostCard key={p.id} post={p} next={i===0}
+                          onLog={()=>{setLogModal(p.id);setLogTitle("");}}
+                          onSkip={()=>markSkipped(p.id)} />
+                      ))
+                  }
+                </section>
+              </div>
+            )}
+
+            {view==="log" && (
+              <div>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
+                  <div style={S.sectionHead}>Post Log</div>
+                  <div style={{fontSize:13,color:"#444"}}>Best streak: 🔥 {longestStreak}</div>
+                </div>
+                {posted().length===0
+                  ?<Empty msg="Nothing logged yet. Mark your first post as done from the Home tab!" />
+                  :posted().map(p=>(
+                      <div key={p.id} style={S.logCard}>
+                        <div style={S.logDot} />
+                        <div style={{flex:1}}>
+                          <div style={{fontSize:14,color:"#e0e0f0"}}>{p.title||"Untitled post"}</div>
+                          <div style={{fontSize:12,color:"#444",marginTop:2}}>{fmt(p.date)} · {p.day}</div>
+                        </div>
+                        <div style={{fontSize:11,color:"#4ade80",background:"#0a1f10",padding:"3px 10px",borderRadius:20,flexShrink:0}}>posted</div>
+                      </div>
+                    ))
+                }
+              </div>
+            )}
+
+            {view==="settings" && <SettingsPanel settings={settings} onSave={applySettings} />}
+
+          </div>
+
+          {logModal && (
+            <div style={S.overlay} onClick={()=>setLogModal(null)}>
+              <div style={S.modal} onClick={e=>e.stopPropagation()}>
+                <div style={{fontSize:18,fontWeight:700,marginBottom:6,color:"#e0e0f0"}}>Mark as Posted ✓</div>
+                <div style={{fontSize:13,color:"#555",marginBottom:18}}>Optionally add a title to track what you wrote.</div>
+                <input value={logTitle} onChange={e=>setLogTitle(e.target.value)}
+                  placeholder="Post title or topic (optional)..."
+                  autoFocus style={S.input} />
+                <div style={{display:"flex",gap:10,marginTop:16}}>
+                  <button onClick={()=>markPosted(logModal,logTitle)} style={S.btnGreen}>Confirm Posted</button>
+                  <button onClick={()=>setLogModal(null)} style={S.btnGhost}>Cancel</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
